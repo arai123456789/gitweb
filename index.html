@@ -3,19 +3,37 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>My Static Website</title>
-    <link rel="stylesheet" href="styles.css">
+    <title>スーパー風 ジャンプアクション</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            min-height: 100vh;
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            gap: 24px;
+            background: linear-gradient(#5c94fc, #9bd0ff);
+            font-family: "Segoe UI", "Hiragino Kaku Gothic ProN", sans-serif;
+            color: #fff; text-align: center; padding: 20px;
+        }
+        h1 { font-size: 36px; text-shadow: 3px 3px 0 #000; letter-spacing: 1px; }
+        p { font-size: 15px; line-height: 1.8; text-shadow: 1px 1px 0 #000; }
+        a.play {
+            display: inline-block; margin-top: 8px;
+            font-size: 20px; font-weight: bold;
+            padding: 14px 40px; border-radius: 8px;
+            background: #e52521; color: #fff; text-decoration: none;
+            box-shadow: 0 6px 0 #8b1410; transition: transform .05s;
+        }
+        a.play:active { transform: translateY(4px); box-shadow: 0 2px 0 #8b1410; }
+    </style>
 </head>
 <body>
-    <header>
-        <h1>Welcome to My Static Website</h1>
-    </header>
-    <main>
-        <p>This is a simple static website created using HTML and CSS.</p>
-    </main>
-    <footer>
-        <p>&copy; 2024 My Static Website</p>
-    </footer>
-    <script src="scripts.js"></script>
+    <h1>★ スーパー風 ジャンプアクション ★</h1>
+    <p>
+        マリオ風の横スクロールアクションゲームです。<br>
+        ← → で移動、スペース／↑ でジャンプ。<br>
+        コインを集めて、敵を踏んで、ゴールの旗を目指そう！
+    </p>
+    <a class="play" href="game.html">▶ プレイする</a>
 </body>
 </html>

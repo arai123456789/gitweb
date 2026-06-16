@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>スーパー風 ジャンプアクション</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    background: #5c94fc;
+    font-family: "Segoe UI", "Hiragino Kaku Gothic ProN", sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: #fff;
+  }
+  h1 {
+    font-size: 20px;
+    margin-bottom: 8px;
+    text-shadow: 2px 2px 0 #000;
+    letter-spacing: 1px;
+  }
+  #wrap {
+    position: relative;
+    box-shadow: 0 8px 30px rgba(0,0,0,.5);
+    border: 4px solid #222;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  canvas { display: block; background: #5c94fc; image-rendering: pixelated; }
+  #hud {
+    position: absolute; top: 8px; left: 12px;
+    font-size: 14px; font-weight: bold;
+    text-shadow: 2px 2px 0 #000;
+    pointer-events: none;
+  }
+  #overlay {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    background: rgba(0,0,0,.55);
+    text-align: center;
+    gap: 14px;
+  }
+  #overlay h2 { font-size: 28px; text-shadow: 3px 3px 0 #000; }
+  #overlay p { font-size: 14px; opacity: .9; line-height: 1.6; }
+  #overlay button {
+    font-size: 16px; font-weight: bold;
+    padding: 10px 26px; border: none; border-radius: 6px;
+    background: #e52521; color: #fff; cursor: pointer;
+    box-shadow: 0 4px 0 #8b1410;
+    transition: transform .05s;
+  }
+  #overlay button:active { transform: translateY(3px); box-shadow: 0 1px 0 #8b1410; }
+  .hidden { display: none !important; }
+  #hint { margin-top: 10px; font-size: 12px; opacity: .85; text-shadow: 1px 1px 0 #000; }
+</style>
+</head>
+<body>
+  <h1>★ スーパー風 ジャンプアクション ★</h1>
+  <div id="wrap">
+    <canvas id="game" width="800" height="450"></canvas>
+    <div id="hud"></div>
+    <div id="overlay">
+      <h2 id="ovTitle">スーパー風 ジャンプアクション</h2>
+      <p id="ovText">
+        ← → で移動　／　スペース・↑ でジャンプ<br>
+        コインを集めてゴールの旗を目指そう！<br>
+        敵は上から踏むと倒せるよ。
+      </p>
+      <button id="startBtn">スタート</button>
+    </div>
+  </div>
+  <div id="hint">操作: ← → 移動 ／ Space または ↑ ジャンプ ／ R リスタート</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  const hud = document.getElementById('hud');
+  const overlay = document.getElementById('overlay');
+  const ovTitle = document.getElementById('ovTitle');
+  const ovText = document.getElementById('ovText');
+  const startBtn = document.getElementById('startBtn');
+
+  const TILE = 40;
+  const GRAVITY = 0.8;
+  const MOVE = 0.7;
+  const FRICTION = 0.82;
+  const MAX_SPEED = 6;
+  const JUMP = 15;
+
+  // レベルマップ。  X=地面/ブロック, ?=コインブロック, C=コイン, E=敵, G=ゴール, P=スタート
+  const MAP = [
+    "                                                                                            ",
+    "                                                                                            ",
+    "                                                                                          G ",
+    "                              C C C                                                        G ",
+    "                             ??????                              C C C                     G ",
+    "                                                               X X X X                     G ",
+    "         C C                                                                               G ",
+    "        ?????          E              C  C  C                              E       E       G ",
+    "                      XXXX           XXXXXXXX            E                                  G ",
+    "   P        C   E                                      XXXX        XX        XXXXX   XX     G ",
+    "XXXXXXXXXXXXXXXXXXX      XXXXXXX       XXXXXXXXXXX   XXXXXXXXXXX  XXXXXXXX  XXXXXXXXXXXXXXXXXX",
+    "XXXXXXXXXXXXXXXXXXX      XXXXXXX       XXXXXXXXXXX   XXXXXXXXXXX  XXXXXXXX  XXXXXXXXXXXXXXXXXX",
+  ];
+
+  const ROWS = MAP.length;
+  const COLS = Math.max(...MAP.map(r => r.length));
+  const LEVEL_W = COLS * TILE;
+  const LEVEL_H = ROWS * TILE;
+
+  let solids, coins, enemies, goal, spawn;
+  let player, camX, score, state, keys, time, startTime;
+
+  function buildLevel() {
+    solids = [];
+    coins = [];
+    enemies = [];
+    goal = null;
+    spawn = { x: 80, y: 200 };
+    for (let r = 0; r < ROWS; r++) {
+      const row = MAP[r];
+      for (let c = 0; c < (row ? row.length : 0); c++) {
+        const ch = row[c];
+        const x = c * TILE, y = r * TILE;
+        if (ch === 'X') solids.push({ x, y, w: TILE, h: TILE, type: 'ground' });
+        else if (ch === '?') solids.push({ x, y, w: TILE, h: TILE, type: 'block' });
+        else if (ch === 'C') coins.push({ x: x + 10, y: y + 8, w: 20, h: 24, got: false, t: Math.random()*6 });
+        else if (ch === 'E') enemies.push(makeEnemy(x, y));
+        else if (ch === 'G' && !goal) goal = { x: x + 12, y, w: 8, h: TILE };
+        else if (ch === 'P') spawn = { x, y: y - 4 };
+      }
+    }
+    // ゴールの高さをまとめる
+    let gcol = MAP[0].indexOf('G');
+    for (let r = 0; r < ROWS; r++) { const i = MAP[r].indexOf('G'); if (i >= 0) { gcol = i; break; } }
+    if (gcol >= 0) goal = { x: gcol * TILE + 16, y: 0, w: 8, h: LEVEL_H, flag: gcol * TILE + 16 };
+  }
+
+  function makeEnemy(x, y) {
+    return { x: x + 4, y: y + 8, w: 32, h: 32, vx: -1.4, alive: true, squashT: 0 };
+  }
+
+  function resetGame() {
+    buildLevel();
+    player = {
+      x: spawn.x, y: spawn.y, w: 28, h: 36,
+      vx: 0, vy: 0, onGround: false, face: 1, anim: 0, alive: true, win: false
+    };
+    camX = 0;
+    score = 0;
+    time = 0;
+    startTime = performance.now();
+  }
+
+  // --- 入力 ---
+  keys = {};
+  const KEYMAP = {
+    ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'jump',
+    Space: 'jump', KeyA: 'left', KeyD: 'right', KeyW: 'jump', KeyZ: 'jump'
+  };
+  window.addEventListener('keydown', e => {
+    if (KEYMAP[e.code]) { keys[KEYMAP[e.code]] = true; e.preventDefault(); }
+    if (e.code === 'KeyR') startGame();
+  });
+  window.addEventListener('keyup', e => {
+    if (KEYMAP[e.code]) { keys[KEYMAP[e.code]] = false; e.preventDefault(); }
+  });
+
+  // --- 衝突判定 ---
+  function rectsOverlap(a, b) {
+    return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  }
+
+  function moveAndCollide(ent) {
+    // 横方向
+    ent.x += ent.vx;
+    for (const s of solids) {
+      if (rectsOverlap(ent, s)) {
+        if (ent.vx > 0) ent.x = s.x - ent.w;
+        else if (ent.vx < 0) ent.x = s.x + s.w;
+        ent.vx = 0;
+        if (ent.bounceOnWall) ent.dir = -ent.dir;
+      }
+    }
+    // 縦方向
+    ent.y += ent.vy;
+    ent.onGround = false;
+    for (const s of solids) {
+      if (rectsOverlap(ent, s)) {
+        if (ent.vy > 0) { ent.y = s.y - ent.h; ent.onGround = true; }
+        else if (ent.vy < 0) { ent.y = s.y + s.h; if (s.type === 'block') s.hit = 8; }
+        ent.vy = 0;
+      }
+    }
+  }
+
+  // --- 更新 ---
+  function update() {
+    if (state !== 'play') return;
+    const p = player;
+
+    if (keys.left)  { p.vx -= MOVE; p.face = -1; }
+    if (keys.right) { p.vx += MOVE; p.face = 1; }
+    p.vx *= FRICTION;
+    if (p.vx > MAX_SPEED) p.vx = MAX_SPEED;
+    if (p.vx < -MAX_SPEED) p.vx = -MAX_SPEED;
+    if (Math.abs(p.vx) < 0.05) p.vx = 0;
+
+    if (keys.jump && p.onGround) { p.vy = -JUMP; p.onGround = false; }
+    // 可変ジャンプ
+    if (!keys.jump && p.vy < -6) p.vy = -6;
+
+    p.vy += GRAVITY;
+    if (p.vy > 18) p.vy = 18;
+
+    moveAndCollide(p);
+    if (Math.abs(p.vx) > 0.5 && p.onGround) p.anim += 0.25;
+
+    // 場外落下
+    if (p.y > LEVEL_H + 80) return die();
+
+    // コイン
+    for (const c of coins) {
+      if (!c.got && rectsOverlap(p, c)) { c.got = true; score += 100; }
+    }
+
+    // 敵
+    for (const e of enemies) {
+      if (!e.alive) { e.squashT--; continue; }
+      e.vy = (e.vy || 0) + GRAVITY;
+      if (e.vy > 18) e.vy = 18;
+      // 横移動 + 端で反転
+      e.x += e.vx;
+      let hitWall = false;
+      for (const s of solids) {
+        if (rectsOverlap(e, s)) {
+          if (e.vx > 0) e.x = s.x - e.w; else e.x = s.x + s.w;
+          hitWall = true;
+        }
+      }
+      e.y += e.vy;
+      let grounded = false;
+      for (const s of solids) {
+        if (rectsOverlap(e, s)) {
+          if (e.vy > 0) { e.y = s.y - e.h; grounded = true; }
+          else e.y = s.y + s.h;
+          e.vy = 0;
+        }
+      }
+      // 足元に床がなければ反転（落ちないように）
+      if (grounded) {
+        const ahead = { x: e.x + (e.vx > 0 ? e.w + 1 : -1), y: e.y + e.h + 2, w: 2, h: 2 };
+        let floor = false;
+        for (const s of solids) { if (rectsOverlap(ahead, s)) { floor = true; break; } }
+        if (!floor) hitWall = true;
+      }
+      if (hitWall) e.vx = -e.vx;
+
+      // プレイヤーとの接触
+      if (rectsOverlap(p, e)) {
+        const fromTop = p.vy > 0 && (p.y + p.h) - e.y < 22;
+        if (fromTop) {
+          e.alive = false; e.squashT = 18; score += 200;
+          p.vy = -10;
+        } else {
+          return die();
+        }
+      }
+    }
+
+    // ゴール
+    if (goal && p.x + p.w > goal.flag) return win();
+
+    // カメラ
+    camX = p.x - W * 0.4;
+    if (camX < 0) camX = 0;
+    if (camX > LEVEL_W - W) camX = LEVEL_W - W;
+
+    for (const s of solids) if (s.hit > 0) s.hit--;
+    time = (performance.now() - startTime) / 1000;
+  }
+
+  function die() {
+    player.alive = false;
+    state = 'dead';
+    showOverlay('ゲームオーバー…', 'スコア: ' + score + '<br>もう一度チャレンジ！', 'リトライ');
+  }
+  function win() {
+    player.win = true;
+    state = 'win';
+    const bonus = Math.max(0, Math.round(300 - time) * 5);
+    score += bonus;
+    showOverlay('🏁 クリア！ おめでとう！', 'スコア: ' + score + '<br>タイムボーナス +' + bonus, 'もう一回');
+  }
+
+  // --- 描画 ---
+  function drawBackground() {
+    // 空のグラデーション
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#5c94fc');
+    g.addColorStop(1, '#9bd0ff');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    // 雲（パララックス）
+    ctx.fillStyle = 'rgba(255,255,255,.9)';
+    for (let i = 0; i < 8; i++) {
+      const cx = (i * 260 - camX * 0.3) % (LEVEL_W) ;
+      const x = ((cx % (W + 200)) + (W + 200)) % (W + 200) - 100;
+      const y = 50 + (i % 3) * 55;
+      cloud(x, y);
+    }
+    // 丘
+    ctx.fillStyle = '#62b138';
+    for (let i = 0; i < 12; i++) {
+      const x = (i * 320 - camX * 0.5) % (LEVEL_W + 320);
+      const xx = ((x % (W + 320)) + (W + 320)) % (W + 320) - 160;
+      ctx.beginPath();
+      ctx.arc(xx, H - 60, 90, Math.PI, 0);
+      ctx.fill();
+    }
+  }
+  function cloud(x, y) {
+    ctx.beginPath();
+    ctx.arc(x, y, 22, 0, Math.PI * 2);
+    ctx.arc(x + 24, y + 6, 26, 0, Math.PI * 2);
+    ctx.arc(x + 52, y, 20, 0, Math.PI * 2);
+    ctx.arc(x + 26, y - 10, 20, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawTile(s) {
+    const x = s.x - camX, y = s.y - (s.hit || 0);
+    if (x + TILE < 0 || x > W) return;
+    if (s.type === 'block') {
+      ctx.fillStyle = '#e8a13c';
+      ctx.fillRect(x, y, TILE, TILE);
+      ctx.fillStyle = '#c47e1e';
+      ctx.fillRect(x, y, TILE, 4);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 24px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('?', x + TILE/2, y + TILE/2 + 9);
+    } else {
+      // 地面ブロック
+      ctx.fillStyle = '#c8702a';
+      ctx.fillRect(x, y, TILE, TILE);
+      ctx.fillStyle = '#8a4b18';
+      ctx.fillRect(x, y, TILE, TILE);
+      ctx.fillStyle = '#a85c20';
+      ctx.fillRect(x + 2, y + 2, TILE - 4, TILE - 4);
+      ctx.strokeStyle = 'rgba(0,0,0,.25)';
+      ctx.strokeRect(x + 0.5, y + 0.5, TILE - 1, TILE - 1);
+    }
+  }
+
+  function drawCoin(c) {
+    if (c.got) return;
+    const x = c.x - camX, y = c.y;
+    if (x + 20 < 0 || x > W) return;
+    c.t += 0.15;
+    const sw = Math.abs(Math.cos(c.t)) * 18 + 2; // 回転風
+    ctx.save();
+    ctx.translate(x + 10, y + 12);
+    ctx.fillStyle = '#ffd93b';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, sw/2, 11, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle = '#e0a800';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, Math.max(0,sw/2-3), 7, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawEnemy(e) {
+    const x = e.x - camX, y = e.y;
+    if (x + e.w < 0 || x > W) return;
+    if (!e.alive) {
+      // つぶれた表現
+      ctx.fillStyle = '#7a4b2a';
+      ctx.fillRect(x, y + e.h - 10, e.w, 10);
+      return;
+    }
+    // 体
+    ctx.fillStyle = '#9b5a2b';
+    ctx.beginPath();
+    ctx.ellipse(x + e.w/2, y + e.h*0.5, e.w/2, e.h*0.5, 0, 0, Math.PI*2);
+    ctx.fill();
+    // 足
+    ctx.fillStyle = '#5a3318';
+    const f = Math.sin(performance.now()/120) > 0 ? 0 : 4;
+    ctx.fillRect(x + 4, y + e.h - 6 + f, 8, 6);
+    ctx.fillRect(x + e.w - 12, y + e.h - 6 - f + 4, 8, 6);
+    // 目
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(x + 7, y + 8, 7, 9);
+    ctx.fillRect(x + e.w - 14, y + 8, 7, 9);
+    ctx.fillStyle = '#000';
+    const ed = e.vx < 0 ? 0 : 3;
+    ctx.fillRect(x + 9 + ed, y + 11, 3, 4);
+    ctx.fillRect(x + e.w - 12 + ed, y + 11, 3, 4);
+  }
+
+  function drawGoal() {
+    if (!goal) return;
+    const x = goal.flag - camX;
+    if (x + 40 < 0 || x - 40 > W) return;
+    // ポール
+    ctx.fillStyle = '#c0c0c0';
+    ctx.fillRect(x - 3, 60, 6, LEVEL_H - 60);
+    ctx.fillStyle = '#2ec27e';
+    ctx.beginPath();
+    ctx.arc(x, 56, 8, 0, Math.PI*2);
+    ctx.fill();
+    // 旗
+    const wave = Math.sin(performance.now()/200) * 4;
+    ctx.fillStyle = '#e52521';
+    ctx.beginPath();
+    ctx.moveTo(x + 2, 70);
+    ctx.lineTo(x + 46 + wave, 86);
+    ctx.lineTo(x + 2, 102);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawPlayer() {
+    const p = player;
+    const x = p.x - camX, y = p.y;
+    ctx.save();
+    ctx.translate(x + p.w/2, y);
+    ctx.scale(p.face, 1);
+    ctx.translate(-p.w/2, 0);
+    // 帽子
+    ctx.fillStyle = '#e52521';
+    ctx.fillRect(2, 0, p.w - 4, 8);
+    ctx.fillRect(p.w - 12, 2, 12, 6);
+    // 顔
+    ctx.fillStyle = '#ffd0a0';
+    ctx.fillRect(4, 8, p.w - 8, 10);
+    // 目
+    ctx.fillStyle = '#222';
+    ctx.fillRect(p.w - 12, 10, 3, 5);
+    // 口ひげ
+    ctx.fillStyle = '#5a2b00';
+    ctx.fillRect(p.w - 16, 16, 12, 3);
+    // 体（青オーバーオール + 赤シャツ）
+    ctx.fillStyle = '#1d6fe0';
+    ctx.fillRect(3, 18, p.w - 6, p.h - 24);
+    ctx.fillStyle = '#e52521';
+    ctx.fillRect(3, 18, p.w - 6, 6);
+    // ボタン
+    ctx.fillStyle = '#ffd93b';
+    ctx.fillRect(8, 24, 3, 3);
+    ctx.fillRect(p.w - 11, 24, 3, 3);
+    // 足（歩行アニメ）
+    ctx.fillStyle = '#5a2b00';
+    const swing = p.onGround ? Math.sin(p.anim) * 5 : 4;
+    ctx.fillRect(4, p.h - 6, 9, 6 + swing*0);
+    ctx.fillRect(4 + swing + 4, p.h - 6, 9, 6);
+    ctx.restore();
+  }
+
+  function render() {
+    drawBackground();
+    for (const s of solids) drawTile(s);
+    drawCoin && coins.forEach(drawCoin);
+    drawGoal();
+    enemies.forEach(drawEnemy);
+    drawPlayer();
+
+    // HUD
+    const remain = Math.max(0, 300 - Math.floor(time));
+    const total = coins.length;
+    const got = coins.filter(c => c.got).length;
+    hud.innerHTML = `🪙 ${got}/${total}　🏆 ${score}　⏱ ${remain}`;
+  }
+
+  function loop() {
+    update();
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  // --- 状態管理 ---
+  function showOverlay(title, text, btn) {
+    ovTitle.innerHTML = title;
+    ovText.innerHTML = text;
+    startBtn.textContent = btn;
+    overlay.classList.remove('hidden');
+  }
+  function startGame() {
+    resetGame();
+    state = 'play';
+    overlay.classList.add('hidden');
+  }
+
+  startBtn.addEventListener('click', startGame);
+
+  // 初期化
+  state = 'menu';
+  resetGame();
+  loop();
+})();
+</script>
+</body>
+</html>
